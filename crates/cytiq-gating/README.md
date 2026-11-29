@@ -108,7 +108,10 @@ let xml = to_gatingml(&strategy)?;
   `source_event_id` and `keep` are rejected there.
 - Files from `cytiq transform`, `cytiq compensate` or `cytiq autospectral`
   are refused when a dimension would transform or compensate an already
-  processed channel.
+  processed channel. So are dimensions that would compensate a channel the
+  file declares `Unmixed Fluorescence` in `$PnTYPE` (an instrument export
+  needs no cytiq keyword): through a strategy matrix, or through `FCS` when
+  the file's spillover keyword includes the channel.
 - Gates are evaluated on the caller's rayon pool; `cytiq gate --threads` sizes it.
 - `gate_type` is the Gating-ML element: `RectangleGate`, `PolygonGate`,
   `EllipsoidGate`, `BooleanGate`, or `Quadrant` for a quadrant.

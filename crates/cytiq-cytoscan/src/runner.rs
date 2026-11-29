@@ -1000,6 +1000,7 @@ fn load_processed_file(
     }
     let channels = resolve_channels(path, &dataset, requested_channels)?;
     let spillover = parse_spillover(path, &dataset)?;
+    ensure_spillover_spares_unmixed(path, &dataset, spillover.as_ref())?;
     let preprocessing = channels
         .iter()
         .map(|channel| {
@@ -1250,6 +1251,37 @@ fn parse_spillover(
         channels: spillover.channels().to_vec(),
         compensation: compensation.transpose().as_slice().to_vec(),
     }))
+}
+
+/// An instrument can export unmixed abundances, declared in `$PnTYPE`, next
+/// to a spillover keyword without any cytiq keyword. Unmixing replaces
+/// compensation, so the matrix must not reach those channels.
+fn ensure_spillover_spares_unmixed(
+    path: &Path,
+    dataset: &FcsDataset,
+    spillover: Option<&SpilloverMatrix>,
+) -> Result<(), CytoScanError> {
+    let Some(spillover) = spillover else {
+        return Ok(());
+    };
+    let declared = cytiq_fcs::DeclaredTypes::of(&dataset.parameters).unmixed;
+    let unmixed = spillover
+        .channels
+        .iter()
+        .filter_map(|name| dataset.find_parameter(name))
+        .map(|index| dataset.parameters[index].name.clone())
+        .filter(|name| declared.contains(name))
+        .collect::<Vec<_>>();
+    if unmixed.is_empty() {
+        return Ok(());
+    }
+    Err(CytoScanError::ProcessedInput {
+        path: path.to_path_buf(),
+        state: format!(
+            "declared unmixed in `$PnTYPE` ({})",
+            cytiq_fcs::quoted_names(&unmixed)
+        ),
+    })
 }
 
 fn invalid_spillover(path: &Path, error: &FcsError) -> CytoScanError {

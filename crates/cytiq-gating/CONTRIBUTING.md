@@ -78,7 +78,10 @@ Gating-ML fixture. A fuzzer crash goes to that directory as `crash-<sha1>`.
 
 Unit tests sit next to the code in `geometry.rs`, `parse.rs`, `transforms.rs`
 and `write.rs`. `tests/parse_transforms.rs` checks transformation parameters,
-their boundaries and duplicate or reserved ids through `parse_gatingml`. When
+their boundaries and duplicate or reserved ids through `parse_gatingml`.
+`tests/single_processing.rs` checks that channels a file declares unmixed in
+`$PnTYPE` are never compensated, through `gate_sample` and
+`dimension_values` alike. When
 you change semantics or add a gate/transform type, add a new fixture folder
 with its own generator, as `parity/gen/gating_quadrant.py` does for
 `data/fixtures/gating/quadrant/`, rather than regenerating existing

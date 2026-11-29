@@ -42,7 +42,9 @@ println!("kept {} of {}", result.metrics.kept, result.metrics.event_count);
   are an error; select `--viability-channel` or pass `--no-viability`.
 - The viability axis compensates the dye and applies `fasinh` with
   `T = cofactor · sinh(4.5 ln 10)`, a rescaled `asinh(x / cofactor)`.
-  `--viability-cofactor` defaults to 150.
+  `--viability-cofactor` defaults to 150. A dye the file declares unmixed in
+  `$PnTYPE` while its spillover keyword covers it is refused, as in
+  `cytiq gate`: unmixing replaces compensation.
 - By default the viability threshold is the valley after the dimmest
   population; no clear valley means `not_assessed`. Use
   `--viability-control unstained.fcs` with `--viability-control-quantile`
