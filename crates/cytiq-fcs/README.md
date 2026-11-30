@@ -138,7 +138,7 @@ write_fcs3_1_f32_with_options(
 | `acquisition_id`, `recorded_acquisition`, `set_acquisition`, `is_sha256`, `ACQUISITION_KEYWORD` | Raw acquisition a file belongs to (`CYTIQ_ACQUISITION`) |
 | `FcsWriteParameter` (`from_source`, `with_range`, `with_keyword`), `FcsWriteOptions`, `carried_keywords` | Writer parameters, extra TEXT keywords, and source keywords a derived file can keep |
 | `Spillover`, `invert_matrix`, `compensate`, `is_spillover_keyword` | Spillover parsing and compensation |
-| `condition_number_1` | 1-norm condition number of a spillover matrix |
+| `condition_number_1`, `condition_number_inf` | 1-norm and infinity-norm condition numbers of a spillover matrix (`κ∞(S)` bounds relative 1-norm errors of row-vector compensation); both refuse empty, non-finite and singular matrices |
 | `linear_values` | One parameter on a linear scale (`$PnE`, `$PnG`, `$TIMESTEP`), as FlowKit reads it |
 | `log_amplified_parameters`, `ensure_linear_scale` | Parameters stored on a log scale (`$PnE` other than `0,0`); commands that read stored values instead of `linear_values` refuse them (`FcsError::LogAmplified`) |
 | `MarginBounds`, `dataset_margin_bounds`, `recorded_margin_bounds`, `encode_margin_bounds`, `MARGINS_KEYWORD` | Detector margin bounds (flowCore `minRange`/`maxRange`), recorded in `CYTIQ_MARGINS`; `MarginBounds::from_flowcore_parameter` also honours the `flowCore_$PnRmin`/`Rmax` keywords of flowCore-written files |

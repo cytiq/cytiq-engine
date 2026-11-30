@@ -541,11 +541,17 @@ pub(crate) fn check_spillover(scope: &str, dataset: &FcsDataset) -> Check {
         );
     }
     match cytiq_fcs::condition_number_inf(spillover.matrix(), spillover.size()) {
-        Err(_) => Check::new(
+        Err(cytiq_fcs::Error::SingularMatrix) => Check::new(
             scope,
             "spillover",
             CheckStatus::Fail,
             "the spillover matrix is singular".to_owned(),
+        ),
+        Err(error) => Check::new(
+            scope,
+            "spillover",
+            CheckStatus::Fail,
+            format!("invalid spillover matrix: {error}"),
         ),
         Ok(condition) if condition > SPILLOVER_CONDITION_WARN => Check::new(
             scope,
@@ -712,11 +718,17 @@ pub(crate) fn check_matrix(
     // for spillover and compensation files alike.
     let mut checks = vec![
         match cytiq_fcs::condition_number_inf(&matrix.values, size) {
-            Err(_) => Check::new(
+            Err(cytiq_fcs::Error::SingularMatrix) => Check::new(
                 scope,
                 "compensation_matrix",
                 CheckStatus::Fail,
                 format!("`{}` is singular", path.display()),
+            ),
+            Err(error) => Check::new(
+                scope,
+                "compensation_matrix",
+                CheckStatus::Fail,
+                format!("`{}`: {error}", path.display()),
             ),
             Ok(condition) if condition > SPILLOVER_CONDITION_WARN => Check::new(
                 scope,

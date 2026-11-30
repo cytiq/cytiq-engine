@@ -156,10 +156,15 @@ impl Spillover {
 ///
 /// # Errors
 ///
-/// Returns [`FcsError::SingularMatrix`] when the matrix is singular, or
-/// [`FcsError::InvalidSpillover`] when `matrix` does not hold `size²` values.
+/// Returns [`FcsError::InvalidSpillover`] when `matrix` is empty, does not
+/// hold `size²` values or holds a value that is not finite, and
+/// [`FcsError::SingularMatrix`] when the matrix is singular or elimination
+/// overflows `f64`.
 #[allow(clippy::cast_precision_loss)]
 pub fn invert_matrix(matrix: &[f64], size: usize) -> Result<Vec<f64>, FcsError> {
+    if size == 0 {
+        return Err(FcsError::InvalidSpillover("matrix is empty".to_owned()));
+    }
     match size.checked_mul(size) {
         Some(expected) if expected == matrix.len() => {}
         Some(expected) => {
@@ -173,6 +178,13 @@ pub fn invert_matrix(matrix: &[f64], size: usize) -> Result<Vec<f64>, FcsError> 
                 "matrix size {size} is too large"
             )));
         }
+    }
+    if let Some(index) = matrix.iter().position(|value| !value.is_finite()) {
+        return Err(FcsError::InvalidSpillover(format!(
+            "matrix value at row {}, column {} is not finite",
+            index / size + 1,
+            index % size + 1
+        )));
     }
     let scale = matrix
         .iter()
@@ -193,7 +205,9 @@ pub fn invert_matrix(matrix: &[f64], size: usize) -> Result<Vec<f64>, FcsError> 
             })
             .unwrap_or(column);
         let pivot = work[pivot_row * size + column];
-        if pivot.abs() <= tolerance {
+        // An infinite pivot means elimination overflowed: the rows it would
+        // divide no longer hold the matrix.
+        if !pivot.is_finite() || pivot.abs() <= tolerance {
             return Err(FcsError::SingularMatrix);
         }
         if pivot_row != column {
@@ -221,6 +235,11 @@ pub fn invert_matrix(matrix: &[f64], size: usize) -> Result<Vec<f64>, FcsError> 
         }
     }
 
+    // A finite matrix can still overflow during elimination; norms over a
+    // non-finite inverse would hide it (`f64::max` skips NaN).
+    if inverse.iter().any(|value| !value.is_finite()) {
+        return Err(FcsError::SingularMatrix);
+    }
     Ok(inverse)
 }
 
@@ -233,7 +252,8 @@ pub fn invert_matrix(matrix: &[f64], size: usize) -> Result<Vec<f64>, FcsError> 
 ///
 /// # Errors
 ///
-/// Returns [`FcsError::SingularMatrix`] when the matrix cannot be inverted.
+/// Returns the [`invert_matrix`] error for an empty, malformed, non-finite
+/// or singular matrix.
 pub fn condition_number_1(matrix: &[f64], size: usize) -> Result<f64, FcsError> {
     let inverse = invert_matrix(matrix, size)?;
     let norm_1 = |values: &[f64]| {
@@ -253,7 +273,8 @@ pub fn condition_number_1(matrix: &[f64], size: usize) -> Result<f64, FcsError> 
 ///
 /// # Errors
 ///
-/// Returns the inversion error for a malformed or singular matrix.
+/// Returns the [`invert_matrix`] error for an empty, malformed, non-finite
+/// or singular matrix.
 pub fn condition_number_inf(matrix: &[f64], size: usize) -> Result<f64, FcsError> {
     let inverse = invert_matrix(matrix, size)?;
     let norm = |values: &[f64]| {
@@ -406,6 +427,64 @@ mod tests {
         let spill = [1.0, 0.9, 0.9, 1.0];
         assert!((super::condition_number_1(&spill, 2).unwrap() - 19.0).abs() < 1e-9);
         assert!(super::condition_number_1(&[1.0, 1.0, 1.0, 1.0], 2).is_err());
+    }
+
+    #[test]
+    fn infinity_norm_condition_number_of_identity_is_one() {
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        assert!((condition_number_inf(&identity, 3).unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn condition_numbers_refuse_empty_and_non_finite_matrices() {
+        for (matrix, size) in [
+            (&[][..], 0),
+            (&[f64::NAN][..], 1),
+            (&[f64::INFINITY][..], 1),
+            (&[1.0, f64::NEG_INFINITY, 0.0, 1.0][..], 2),
+        ] {
+            for result in [
+                condition_number_1(matrix, size),
+                condition_number_inf(matrix, size),
+            ] {
+                assert!(
+                    matches!(result, Err(FcsError::InvalidSpillover(_))),
+                    "{matrix:?}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inversion_refuses_empty_and_non_finite_matrices() {
+        let empty = invert_matrix(&[], 0).unwrap_err();
+        assert!(empty.to_string().contains("matrix is empty"), "{empty}");
+        let nan = invert_matrix(&[1.0, 0.0, f64::NAN, 1.0], 2).unwrap_err();
+        assert!(
+            nan.to_string().contains("row 2, column 1 is not finite"),
+            "{nan}"
+        );
+    }
+
+    #[test]
+    fn inversion_refuses_elimination_that_overflows() {
+        // Both are invertible in exact arithmetic with a finite inverse
+        // (1e-308 times an integer matrix), but elimination overflows. The
+        // first overflows into a pivot, which would otherwise return a
+        // finite, wrong inverse; the second only into the inverse.
+        for (matrix, size) in [
+            (&[1e308, 1e308, -1e308, 1e308][..], 2),
+            (
+                &[0.0, 0.0, 1e308, 1e308, 0.0, 1e308, 1e308, 1e308, -1e308][..],
+                3,
+            ),
+        ] {
+            let error = invert_matrix(matrix, size).unwrap_err();
+            assert!(
+                matches!(error, FcsError::SingularMatrix),
+                "{matrix:?}: {error}"
+            );
+        }
     }
 
     #[test]
