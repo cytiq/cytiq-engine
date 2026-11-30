@@ -14,6 +14,44 @@ pub struct ControlManifestRow {
     pub primary_channel: Option<String>,
 }
 
+/// A row of the controls CSV, including the AutoSpectral control-file columns
+/// that change which events a spectrum is fitted from. The model has one
+/// answer to each: cell controls, whose negatives are scatter-matched events
+/// of the autofluorescence control. Those columns are read only to refuse any
+/// other value rather than ignore it.
+#[derive(Deserialize)]
+struct ControlFileRow {
+    filename: String,
+    #[serde(alias = "fluorophore")]
+    dye: String,
+    #[serde(default, alias = "channel", deserialize_with = "empty_string_is_none")]
+    primary_channel: Option<String>,
+    #[serde(
+        default,
+        rename = "control.type",
+        alias = "control_type",
+        deserialize_with = "empty_string_is_none"
+    )]
+    control_type: Option<String>,
+    #[serde(
+        default,
+        rename = "universal.negative",
+        alias = "universal_negative",
+        deserialize_with = "empty_string_is_none"
+    )]
+    universal_negative: Option<String>,
+}
+
+impl ControlFileRow {
+    fn into_row(self) -> ControlManifestRow {
+        ControlManifestRow {
+            filename: self.filename,
+            dye: self.dye,
+            primary_channel: self.primary_channel,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SampleManifestRow {
     pub filename: String,
@@ -37,21 +75,92 @@ pub fn read_controls_manifest(
     path: impl AsRef<Path>,
 ) -> Result<Vec<ControlManifestRow>, AutoSpectralError> {
     let path = path.as_ref();
-    let mut reader =
+    let reader =
         csv::Reader::from_path(path).map_err(|source| AutoSpectralError::ControlsManifestRead {
             path: path.to_path_buf(),
             source,
         })?;
-    let mut rows = Vec::new();
+    controls_from_reader(path, reader)
+}
+
+fn controls_from_reader<R: std::io::Read>(
+    path: &Path,
+    mut reader: csv::Reader<R>,
+) -> Result<Vec<ControlManifestRow>, AutoSpectralError> {
+    let mut file_rows = Vec::new();
     for record in reader.deserialize() {
-        let row = record.map_err(|source| AutoSpectralError::ControlsManifestRead {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        rows.push(row);
+        let row: ControlFileRow =
+            record.map_err(|source| AutoSpectralError::ControlsManifestRead {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        file_rows.push(row);
     }
+    let columns = file_rows
+        .iter()
+        .map(|row| (row.control_type.clone(), row.universal_negative.clone()))
+        .collect::<Vec<_>>();
+    let rows = file_rows
+        .into_iter()
+        .map(ControlFileRow::into_row)
+        .collect::<Vec<_>>();
     validate_controls_manifest(&rows)?;
+    validate_control_file_columns(&rows, &columns)?;
     Ok(rows)
+}
+
+/// Refuse AutoSpectral control-file values the model does not apply: a
+/// control type other than cells, a universal negative other than the
+/// autofluorescence control, and a `Negative` row (AutoSpectral's universal
+/// negative without autofluorescence).
+fn validate_control_file_columns(
+    rows: &[ControlManifestRow],
+    columns: &[(Option<String>, Option<String>)],
+) -> Result<(), AutoSpectralError> {
+    let autofluorescence = rows
+        .iter()
+        .find(|row| is_autofluorescence_dye(&row.dye))
+        .map_or("", |row| row.filename.as_str());
+    for (index, (row, (control_type, negative))) in rows.iter().zip(columns).enumerate() {
+        let unsupported = |column: &'static str, value: &str, reason: String| {
+            AutoSpectralError::UnsupportedControlColumn {
+                row: index + 1,
+                filename: row.filename.clone(),
+                column,
+                value: value.to_owned(),
+                reason,
+            }
+        };
+        if normalize_identifier(&row.dye) == "negative" {
+            return Err(unsupported(
+                "dye",
+                &row.dye,
+                format!("the only negative is the autofluorescence control `{autofluorescence}`"),
+            ));
+        }
+        if let Some(value) = control_type.as_deref()
+            && !value.eq_ignore_ascii_case("cells")
+        {
+            return Err(unsupported(
+                "control.type",
+                value,
+                "every control is fitted as a cell control; bead controls are not supported"
+                    .to_owned(),
+            ));
+        }
+        if let Some(value) = negative.as_deref()
+            && value != autofluorescence
+        {
+            return Err(unsupported(
+                "universal.negative",
+                value,
+                format!(
+                    "every control takes its negatives from the autofluorescence control `{autofluorescence}`"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Read and validate the samples manifest CSV.
@@ -317,6 +426,46 @@ mod tests {
         assert_eq!(rows[1].dye, "APC");
         assert_eq!(rows[1].primary_channel.as_deref(), Some("R1-A"));
         super::validate_controls_manifest(&rows).expect("AF alias should validate");
+    }
+
+    fn controls_csv(csv: &str) -> Result<Vec<ControlManifestRow>, AutoSpectralError> {
+        super::controls_from_reader(
+            std::path::Path::new("controls.csv"),
+            csv::Reader::from_reader(Cursor::new(csv.to_owned())),
+        )
+    }
+
+    const CONTROL_FILE: &str = "filename,fluorophore,marker,channel,control.type,universal.negative,large.gate,is.viability\n";
+
+    #[test]
+    fn autospectral_control_files_of_cell_controls_and_the_af_negative_validate() {
+        let rows = controls_csv(&format!(
+            "{CONTROL_FILE}fitc.fcs,FITC,CD3,B2-A,cells,unstained.fcs,TRUE,\nunstained.fcs,AF,,,Cells,unstained.fcs,,\npe.fcs,PE,CD4,,,,,\n"
+        ))
+        .expect("cell controls with the AF negative should validate");
+        assert_eq!(rows[0].primary_channel.as_deref(), Some("B2-A"));
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn autospectral_control_values_the_model_does_not_apply_are_refused() {
+        for (row, column) in [
+            ("fitc.fcs,FITC,CD3,,beads,,,", "control.type"),
+            (
+                "fitc.fcs,FITC,CD3,,cells,beads-negative.fcs,,",
+                "universal.negative",
+            ),
+            ("negative.fcs,Negative,,,cells,,,", "dye"),
+        ] {
+            let error = controls_csv(&format!(
+                "{CONTROL_FILE}unstained.fcs,AF,,,cells,,,\n{row}\npe.fcs,PE,,,,,,\n"
+            ))
+            .expect_err("unsupported value should fail");
+            assert!(
+                matches!(&error, AutoSpectralError::UnsupportedControlColumn { row: 2, column: found, .. } if *found == column),
+                "{error}"
+            );
+        }
     }
 
     #[test]

@@ -546,6 +546,7 @@ fn autospectral(error: &cytiq_autospectral::AutoSpectralError) -> OutcomeReason 
         | E::EmptyManifestField { .. }
         | E::AbsoluteManifestFilename { .. }
         | E::DuplicateDye { .. }
+        | E::UnsupportedControlColumn { .. }
         | E::DuplicateDetectorChannel { .. }
         | E::ProcessedInput { .. }
         | E::ReservedDetectorChannel { .. }
