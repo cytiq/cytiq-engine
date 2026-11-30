@@ -92,6 +92,11 @@ Each stage reads the `CYTIQ_COMPENSATION`, `CYTIQ_UNMIXING` and
 | `gate` | what the Gating-ML dimensions say | error when a dimension would compensate or transform a channel again |
 | `plot` | any; transformed channels are drawn on a linear axis labelled in raw decades | error when `--x-scale`/`--y-scale` asks for `logicle` or `arcsinh` on a transformed channel, or a gate dimension would compensate or transform a channel again |
 
+An instrument can export unmixed abundances without any cytiq keyword and
+declare them `Unmixed Fluorescence` in `$PnTYPE` (FCS 3.2). `compensate` and
+`spillqc` refuse such a file; `gate`, `plot`, the viability axis of `clean`
+and `cytoscan` refuse to apply a spillover matrix to those channels.
+
 Gating-ML strategies applied to `sample.t.fcs` must use `uncompensated`
 dimensions without `transformation-ref` on the compensated and transformed
 channels. Otherwise apply the strategy to the raw `sample.fcs`, which `cytiq

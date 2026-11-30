@@ -468,6 +468,37 @@ fn cli_rejects_compensated_cytoscan_input() {
     );
 }
 
+#[test]
+fn cli_rejects_spillover_on_channels_declared_unmixed() {
+    let directory = create_temp_dir("cytiq-engine-cytoscan-declared-unmixed");
+    let input_dir = directory.join("test");
+    write_cytoscan_fixture_set(&input_dir, &[0.0, 5.0]);
+    common::declare_unmixed(&input_dir.join("sample_01.fcs"), &["FL1-A"]);
+    let out = directory.join("out");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_cytiq"))
+        .args([
+            "cytoscan",
+            "--input",
+            utf8(&input_dir),
+            "--output",
+            utf8(&out),
+            "--channels",
+            "CD3,CD4",
+        ])
+        .output()
+        .expect("command should run");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("was declared unmixed in `$PnTYPE` (`FL1-A`)")
+            && stderr.contains("pass the raw FCS"),
+        "stderr: {stderr}"
+    );
+    assert!(!out.exists());
+}
+
 /// Rewrite `path` without its spillover keyword.
 fn strip_spillover(path: &Path) {
     let dataset = cytiq_fcs::FcsReader::open(path)

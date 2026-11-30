@@ -303,6 +303,31 @@ fn reports_viability_disabled_on_request() {
 }
 
 #[test]
+fn refuses_to_compensate_a_viability_dye_declared_unmixed() {
+    let directory = create_temp_dir("cytiq-engine-clean-declared-unmixed");
+    let input = directory.join("sample.fcs");
+    let output = directory.join("clean");
+    fs::copy(fixture("sample.fcs"), &input).expect("fixture should copy");
+    // `FL3-A` is the detected viability dye, and the file's `$SPILLOVER`
+    // covers it.
+    common::declare_unmixed(&input, &["FL3-A"]);
+
+    let result = Command::new(env!("CARGO_BIN_EXE_cytiq"))
+        .args(["clean", "--input", utf8(&input), "--output", utf8(&output)])
+        .output()
+        .expect("command should run");
+
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("channel `FL3-A` a second time") && stderr.contains("`$PnTYPE`"),
+        "{stderr}"
+    );
+    assert!(!output.join("metrics.json").exists());
+    fs::remove_dir_all(directory).ok();
+}
+
+#[test]
 fn reports_debris_disabled_with_debris_mode_off() {
     let output = create_temp_dir("cytiq-engine-clean-debris-off");
 

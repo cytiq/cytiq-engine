@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cytiq_fcs::{FcsDataset, SignalState, Spillover, compensate, invert_matrix};
+use cytiq_fcs::{DeclaredTypes, FcsDataset, SignalState, Spillover, compensate, invert_matrix};
 use log::debug;
 use serde::Serialize;
 
@@ -200,15 +200,16 @@ impl GatingStrategy {
     /// Refuse to transform or compensate channels that `cytiq transform` or
     /// `cytiq compensate` already processed. Both keep the source spillover
     /// matrix only as `CYTIQ_SOURCE_SPILL`, so an `FCS` compensation reference
-    /// is wrong there even though `$SPILLOVER` is absent.
+    /// is wrong there even though `$SPILLOVER` is absent. Channels the file
+    /// declares unmixed in `$PnTYPE` are never compensated either.
     fn ensure_single_processing(&self, dataset: &FcsDataset) -> Result<(), GatingError> {
-        let states = signal_state(dataset)?;
-        if states.is_raw() {
+        let processing = Processing::of(dataset)?;
+        if processing.is_raw() {
             return Ok(());
         }
         for gate in &self.gates {
             for dimension in gate.dimensions() {
-                states.check(dataset, &gate.id, dimension)?;
+                processing.check(dataset, &gate.id, dimension)?;
             }
         }
         Ok(())
@@ -243,27 +244,34 @@ impl GatingStrategy {
                 reference: reference.clone(),
             });
         }
-        signal_state(dataset)?.check(dataset, &dimension.name, dimension)?;
+        Processing::of(dataset)?.check(dataset, &dimension.name, dimension)?;
         let column = Evaluator::new(self, dataset).column(dimension)?;
         Ok(Arc::try_unwrap(column).unwrap_or_else(|shared| shared.as_ref().clone()))
     }
 }
 
-fn signal_state(dataset: &FcsDataset) -> Result<SignalState, GatingError> {
-    SignalState::of(&dataset.text).map_err(GatingError::SignalState)
+/// What the input already went through, for the single-processing rules:
+/// the steps earlier cytiq stages recorded (`CYTIQ_*`), and the channels the
+/// file itself declares unmixed in `$PnTYPE` (FCS 3.2), which an instrument
+/// export can carry without any cytiq keyword.
+struct Processing {
+    state: SignalState,
+    declared_unmixed: Vec<String>,
 }
 
-/// Single-processing rules over what earlier cytiq stages recorded.
-trait SingleProcessing {
-    fn check(
-        &self,
-        dataset: &FcsDataset,
-        gate: &str,
-        dimension: &Dimension,
-    ) -> Result<(), GatingError>;
-}
+impl Processing {
+    fn of(dataset: &FcsDataset) -> Result<Self, GatingError> {
+        Ok(Self {
+            state: SignalState::of(&dataset.text).map_err(GatingError::SignalState)?,
+            declared_unmixed: DeclaredTypes::of(&dataset.parameters).unmixed,
+        })
+    }
 
-impl SingleProcessing for SignalState {
+    /// Nothing recorded and nothing declared unmixed: no rule can fail.
+    fn is_raw(&self) -> bool {
+        self.state.is_raw() && self.declared_unmixed.is_empty()
+    }
+
     /// Fail when `dimension` would transform or compensate a channel again.
     fn check(
         &self,
@@ -276,14 +284,20 @@ impl SingleProcessing for SignalState {
             .map_or(dimension.name.as_str(), |index| {
                 dataset.parameters[index].name.as_str()
             });
-        let transformed = self.transformed(channel);
-        let compensated = self.compensated(channel);
-        let unmixed = self.unmixed(channel);
+        let transformed = self.state.transformed(channel);
+        let compensated = self.state.compensated(channel);
+        let unmixed = self.state.unmixed(channel);
         let applies_compensation = match &dimension.compensation {
             CompensationRef::Uncompensated => false,
-            CompensationRef::Fcs => self.source_spillover,
+            CompensationRef::Fcs => self.state.source_spillover,
             CompensationRef::Matrix(_) => true,
         };
+        let declared_unmixed = self.declared_unmixed.iter().any(|name| name == channel)
+            && match &dimension.compensation {
+                CompensationRef::Uncompensated => false,
+                CompensationRef::Fcs => file_spillover_covers(dataset, channel)?,
+                CompensationRef::Matrix(_) => true,
+            };
         let conflict = if transformed && dimension.transform.is_some() {
             Some(("transform", "transformed by `cytiq transform`"))
         } else if transformed && applies_compensation {
@@ -292,6 +306,11 @@ impl SingleProcessing for SignalState {
             Some(("compensate", "compensated by `cytiq compensate`"))
         } else if unmixed && applies_compensation {
             Some(("compensate", "unmixed by `cytiq autospectral`"))
+        } else if declared_unmixed {
+            Some((
+                "compensate",
+                "unmixed (its `$PnTYPE` declares `Unmixed Fluorescence`)",
+            ))
         } else {
             None
         };
@@ -305,6 +324,24 @@ impl SingleProcessing for SignalState {
             None => Ok(()),
         }
     }
+}
+
+/// Whether the file's own spillover keyword, which an `FCS` reference
+/// applies, includes `channel`.
+fn file_spillover_covers(dataset: &FcsDataset, channel: &str) -> Result<bool, GatingError> {
+    let spillover =
+        Spillover::from_dataset(dataset).map_err(|source| GatingError::Compensation {
+            reference: compensation_name(&CompensationRef::Fcs),
+            source,
+        })?;
+    let index = dataset.find_parameter(channel);
+    Ok(spillover.is_some_and(|spillover| {
+        index.is_some()
+            && spillover
+                .channels()
+                .iter()
+                .any(|name| dataset.find_parameter(name) == index)
+    }))
 }
 
 type ColumnKey = (usize, CompensationRef, Option<String>);

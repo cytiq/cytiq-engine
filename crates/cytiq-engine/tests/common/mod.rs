@@ -109,6 +109,41 @@ pub fn add_keyword(path: &Path, key: &str, value: &str) {
     .expect("rewritten FCS should write");
 }
 
+/// Rewrite `path` with `channels` declared `Unmixed Fluorescence` in
+/// `$PnTYPE` (FCS 3.2), as an instrument export would, without any cytiq
+/// keyword. Every other keyword, the spillover keyword included, stays.
+pub fn declare_unmixed(path: &Path, channels: &[&str]) {
+    let dataset = cytiq_fcs::FcsReader::open(path)
+        .and_then(cytiq_fcs::FcsReader::read)
+        .unwrap_or_else(|error| panic!("{} should be readable: {error}", path.display()));
+    let parameters = dataset
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let written = cytiq_fcs::FcsWriteParameter::from_source(parameter);
+            if channels.contains(&parameter.name.as_str()) {
+                written.with_keyword("TYPE", "Unmixed_Fluorescence")
+            } else {
+                written
+            }
+        })
+        .collect::<Vec<_>>();
+    let columns = dataset
+        .data
+        .columns
+        .iter()
+        .map(cytiq_fcs::ColumnData::to_f64_vec)
+        .collect::<Vec<_>>();
+    cytiq_fcs::write_fcs3_1_exact_with_options(
+        path,
+        &parameters,
+        &columns,
+        &cytiq_fcs::FcsWriteOptions::new()
+            .with_text_keywords(cytiq_fcs::carried_keywords(&dataset.text)),
+    )
+    .expect("rewritten FCS should write");
+}
+
 /// A `CYTIQ_TRANSFORM` value covering `channels`.
 pub fn transform_keyword(channels: &[&str]) -> String {
     serde_json::json!({ "method": "arcsinh", "files": [{ "channels": channels }] }).to_string()

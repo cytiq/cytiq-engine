@@ -279,7 +279,7 @@ pub(crate) fn check_signal_state(
         ),
         SignalState::Unmixed if spillover => check(
             CheckStatus::Warn,
-            "declared unmixed, and the file carries a spillover keyword: `FCS` references in `cytiq gate` and the viability filter of `cytiq clean` apply it to the unmixed values; make sure the export did not apply it already",
+            "declared unmixed, and the file carries a spillover keyword: `FCS` references in `cytiq gate`, the viability filter of `cytiq clean` and `cytiq cytoscan` refuse channels whose `$PnTYPE` declares unmixed fluorescence, but apply it to channels without that declaration; make sure the export did not apply it already",
         ),
         SignalState::Unmixed => check(CheckStatus::Pass, "declared unmixed; no spillover keyword"),
     }

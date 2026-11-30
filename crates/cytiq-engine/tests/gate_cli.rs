@@ -193,6 +193,32 @@ fn cli_refuses_to_transform_already_transformed_channels() {
     fs::remove_dir_all(directory).ok();
 }
 
+#[test]
+fn cli_refuses_fcs_compensation_of_channels_declared_unmixed() {
+    let directory = create_temp_dir("cytiq-engine-gate-declared-unmixed");
+    let input = directory.join("sample.fcs");
+    fs::copy(fixture("sample.fcs"), &input).expect("fixture should copy");
+    // The file keeps its `$SPILLOVER`; `gates.xml` applies it through `FCS`.
+    common::declare_unmixed(&input, &["FL1-A"]);
+    let counts = directory.join("counts.csv");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_cytiq"))
+        .args(["gate", "--input", utf8(&input)])
+        .args(["--gating-ml", utf8(&fixture("gates.xml"))])
+        .args(["--output", utf8(&counts)])
+        .output()
+        .expect("command should run");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("channel `FL1-A` a second time") && stderr.contains("`$PnTYPE`"),
+        "{stderr}"
+    );
+    assert!(!counts.exists());
+    fs::remove_dir_all(directory).ok();
+}
+
 fn every_third_removed(events: usize) -> Vec<bool> {
     (0..events).map(|row| row % 3 != 0).collect()
 }
