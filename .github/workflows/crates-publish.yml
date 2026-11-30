@@ -43,7 +43,7 @@ jobs:
 
       # No tool cache: nothing another workflow wrote runs before the token exists.
       - name: Install Rust and Python
-        uses: cytiq/cytiq-ci/.github/actions/mise@0.5.0
+        uses: cytiq/cytiq-ci/.github/actions/mise@0.6.0
         with:
           tools: rust,python
           cache: false
