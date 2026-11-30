@@ -294,6 +294,115 @@ fn cli_rejects_processed_autospectral_controls() {
     );
 }
 
+/// Rewrite `path` with `$PnTYPE` set to `value` on its fluorescence channels,
+/// as a vendor writes it, without any cytiq keyword.
+fn declare_fluorescence(path: &Path, value: &str) {
+    let dataset = FcsReader::open(path)
+        .and_then(FcsReader::read)
+        .expect("fixture should be readable");
+    let parameters = dataset
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let written = cytiq_fcs::FcsWriteParameter::from_source(parameter);
+            if parameter.name.ends_with("SC-A") {
+                written
+            } else {
+                written.with_keyword("TYPE", value)
+            }
+        })
+        .collect::<Vec<_>>();
+    let columns = dataset
+        .data
+        .columns
+        .iter()
+        .map(cytiq_fcs::ColumnData::to_f64_vec)
+        .collect::<Vec<_>>();
+    cytiq_fcs::write_fcs3_1_exact_with_options(
+        path,
+        &parameters,
+        &columns,
+        &cytiq_fcs::FcsWriteOptions::new()
+            .with_text_keywords(cytiq_fcs::carried_keywords(&dataset.text)),
+    )
+    .expect("rewritten fixture should write");
+}
+
+fn run_fixture_set(directory: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_cytiq"))
+        .args([
+            "autospectral",
+            "--controls",
+            utf8(&directory.join("controls.csv")),
+            "--samples",
+            utf8(&directory.join("samples.csv")),
+            "--input-dir",
+            utf8(directory),
+            "--output",
+            utf8(&directory.join("out")),
+            "--threads",
+            "1",
+            "--quantile-gate",
+        ])
+        .output()
+        .expect("command should run")
+}
+
+#[test]
+fn cli_refuses_inputs_that_declare_unmixed_fluorescence() {
+    // Every file of another unmixer's output: its abundances share channel
+    // names, so detector inference would unmix them again as detectors.
+    let directory = support::copy_autospectral_fixture_set("cytiq-engine-autospectral-declared");
+    for name in ["unstained.fcs", "fitc.fcs", "pe.fcs", "sample.fcs"] {
+        declare_fluorescence(&directory.join(name), "Unmixed_Fluorescence");
+    }
+    let output = run_fixture_set(&directory);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("declares spectrally unmixed fluorescence"),
+        "stderr: {stderr}"
+    );
+    assert!(!directory.join("out").exists());
+}
+
+#[test]
+fn cli_refuses_a_sample_that_declares_unmixed_fluorescence() {
+    let directory =
+        support::copy_autospectral_fixture_set("cytiq-engine-autospectral-declared-sample");
+    declare_fluorescence(&directory.join("sample.fcs"), "Unmixed Fluorescence");
+    let output = run_fixture_set(&directory);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("sample.fcs") && stderr.contains("declares spectrally unmixed"),
+        "stderr: {stderr}"
+    );
+    assert!(!directory.join("out").exists());
+}
+
+#[test]
+fn cli_unmixes_inputs_that_declare_raw_fluorescence() {
+    let declared = support::copy_autospectral_fixture_set("cytiq-engine-autospectral-declared-raw");
+    let plain = support::copy_autospectral_fixture_set("cytiq-engine-autospectral-undeclared");
+    for name in ["unstained.fcs", "fitc.fcs", "pe.fcs", "sample.fcs"] {
+        declare_fluorescence(&declared.join(name), "Raw_Fluorescence");
+    }
+    for directory in [&declared, &plain] {
+        let output = run_fixture_set(directory);
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let spectra = |directory: &Path| {
+        fs::read(directory.join("out/references/fluorophore_spectra.csv"))
+            .expect("spectra should be written")
+    };
+    assert_eq!(spectra(&declared), spectra(&plain));
+}
+
 fn utf8(path: &Path) -> &str {
     path.to_str().expect("path should be valid utf-8")
 }

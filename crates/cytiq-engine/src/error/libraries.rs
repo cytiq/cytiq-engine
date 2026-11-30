@@ -548,6 +548,7 @@ fn autospectral(error: &cytiq_autospectral::AutoSpectralError) -> OutcomeReason 
         | E::DuplicateDye { .. }
         | E::DuplicateDetectorChannel { .. }
         | E::ProcessedInput { .. }
+        | E::UnmixedInput { .. }
         | E::ReservedDetectorChannel { .. }
         | E::MissingAutofluorescenceControl
         | E::DuplicateAutofluorescenceControl

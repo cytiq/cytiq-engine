@@ -46,6 +46,13 @@ pub enum AutoSpectralError {
     DuplicateDetectorChannel { value: String },
     #[error("`{path}` was {state}; autospectral unmixes raw acquisition files")]
     ProcessedInput { path: PathBuf, state: String },
+    #[error(
+        "`{path}` declares spectrally unmixed fluorescence ({components:?}) in `$PnTYPE`; autospectral unmixes raw detector acquisitions, so pass the raw FCS"
+    )]
+    UnmixedInput {
+        path: PathBuf,
+        components: Vec<String>,
+    },
     #[error("`{value}` is the event lineage column, not a detector")]
     ReservedDetectorChannel { value: String },
     #[error("controls manifest must contain exactly one `dye=Autofluorescence` row")]
