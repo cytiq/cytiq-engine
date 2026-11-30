@@ -14,7 +14,7 @@ pub struct ControlManifestRow {
     pub primary_channel: Option<String>,
 }
 
-/// A row of the controls CSV, including the AutoSpectral control-file columns
+/// A row of the controls CSV, including the `AutoSpectral` control-file columns
 /// that change which events a spectrum is fitted from. The model has one
 /// answer to each: cell controls, whose negatives are scatter-matched events
 /// of the autofluorescence control. Those columns are read only to refuse any
@@ -109,9 +109,9 @@ fn controls_from_reader<R: std::io::Read>(
     Ok(rows)
 }
 
-/// Refuse AutoSpectral control-file values the model does not apply: a
+/// Refuse `AutoSpectral` control-file values the model does not apply: a
 /// control type other than cells, a universal negative other than the
-/// autofluorescence control, and a `Negative` row (AutoSpectral's universal
+/// autofluorescence control, and a `Negative` row (`AutoSpectral`'s universal
 /// negative without autofluorescence).
 fn validate_control_file_columns(
     rows: &[ControlManifestRow],
