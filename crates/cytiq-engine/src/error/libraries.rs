@@ -549,6 +549,7 @@ fn autospectral(error: &cytiq_autospectral::AutoSpectralError) -> OutcomeReason 
         | E::UnsupportedControlColumn { .. }
         | E::DuplicateDetectorChannel { .. }
         | E::ProcessedInput { .. }
+        | E::UnmixedInput { .. }
         | E::ReservedDetectorChannel { .. }
         | E::MissingAutofluorescenceControl
         | E::DuplicateAutofluorescenceControl

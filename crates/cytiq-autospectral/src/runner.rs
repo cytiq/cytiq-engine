@@ -540,16 +540,7 @@ fn load_sample_metadata(path: &Path) -> Result<FcsDataset, AutoSpectralError> {
         path: path.into(),
         source,
     })?;
-    let state = SignalState::of(&dataset.text).map_err(|source| AutoSpectralError::FcsRead {
-        path: path.into(),
-        source,
-    })?;
-    if !state.is_raw() {
-        return Err(AutoSpectralError::ProcessedInput {
-            path: path.into(),
-            state: state.to_string(),
-        });
-    }
+    ensure_raw_acquisition(path, &dataset)?;
     Ok(dataset)
 }
 
@@ -572,8 +563,17 @@ fn load_dataset(path: &Path) -> Result<FcsDataset, AutoSpectralError> {
             path: path.to_path_buf(),
         });
     }
-    // Unmixing fits raw detector values, and the output keeps no earlier
-    // `CYTIQ_*` state, so a processed file would lose its history silently.
+    ensure_raw_acquisition(path, &dataset)?;
+    Ok(dataset)
+}
+
+/// Unmixing fits raw detector values, and the output keeps no earlier
+/// `CYTIQ_*` state, so a processed file would lose its history silently. A
+/// file whose `$PnTYPE` declares unmixed fluorescence (as another unmixer
+/// writes it) holds abundances, not detectors: refused even without a cytiq
+/// keyword, since its components would otherwise be unmixed again as if they
+/// were detectors.
+fn ensure_raw_acquisition(path: &Path, dataset: &FcsDataset) -> Result<(), AutoSpectralError> {
     let state = SignalState::of(&dataset.text).map_err(|source| AutoSpectralError::FcsRead {
         path: path.to_path_buf(),
         source,
@@ -584,8 +584,14 @@ fn load_dataset(path: &Path) -> Result<FcsDataset, AutoSpectralError> {
             state: state.to_string(),
         });
     }
-
-    Ok(dataset)
+    let components = cytiq_fcs::DeclaredTypes::of(&dataset.parameters).unmixed;
+    if !components.is_empty() {
+        return Err(AutoSpectralError::UnmixedInput {
+            path: path.to_path_buf(),
+            components,
+        });
+    }
+    Ok(())
 }
 
 fn resolve_detectors(
