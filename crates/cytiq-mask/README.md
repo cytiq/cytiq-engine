@@ -129,6 +129,11 @@ becomes a value (`snappy_headers_overstating_their_frame_add_no_value`).
 trusts a page's value count and indexes past a shorter buffer (found by the
 `projected_parquet` fuzz target). No cytiq writer emits that encoding.
 
+A footer or page header holding a boolean list, set or map is refused before
+parquet parses it: parquet 60.1.0 skips a boolean element as no byte, loses its
+place and can then skip billions of phantom elements (found by the
+`labels_parquet` fuzz target). No Parquet structure has such a field.
+
 ## Dependencies
 
 - [`cytiq-fcs`](../cytiq-fcs) for event lineage (`source_event_ids`,
