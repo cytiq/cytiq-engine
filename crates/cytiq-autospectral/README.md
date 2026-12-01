@@ -118,7 +118,10 @@ The optional detectors CSV uses the [AutoSpill detector format](../cytiq-autospi
 - Controls and samples must be raw acquisition files: a file with
   `CYTIQ_COMPENSATION`, `CYTIQ_UNMIXING` or `CYTIQ_TRANSFORM` is
   `ProcessedInput`, since unmixing fits raw detector values and the output
-  keeps no earlier `CYTIQ_*` state.
+  keeps no earlier `CYTIQ_*` state. A file whose `$PnTYPE` declares any
+  `Unmixed Fluorescence` channel (SpectroFlo writes `Unmixed_Fluorescence`)
+  is `UnmixedInput`: its channels are abundances from another unmixing, and
+  detector inference would otherwise take them for detectors.
 
 ## Outputs
 
