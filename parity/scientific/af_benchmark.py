@@ -600,10 +600,40 @@ def criteria(dataset: dict, variant: str) -> dict:
     return result
 
 
+def independent_real_datasets(datasets: list[dict]) -> list[list[str]]:
+    """The labels of the real entries, grouped into independent datasets.
+    Every sample of a dataset is its own entry and is evaluated on its own, but
+    counts once towards `independent_real_datasets_min`. Entries are one
+    dataset when they declare the same `dataset` (reports written before
+    entries recorded it fall back to their label) or share any input file."""
+    real = [d for d in datasets if d["kind"] == "real"]
+    parent = list(range(len(real)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first = {}
+    for i, entry in enumerate(real):
+        tokens = [("dataset", entry.get("dataset") or entry["label"])]
+        tokens += [("sha256", digest) for digest in (entry.get("input_sha256") or {}).values()]
+        for token in tokens:
+            if token in first:
+                parent[root(i)] = root(first[token])
+            else:
+                first[token] = i
+    groups = {}
+    for i, entry in enumerate(real):
+        groups.setdefault(root(i), []).append(entry["label"])
+    return list(groups.values())
+
+
 def decide(datasets: list[dict]) -> dict:
     """Eligibility of every non-baseline variant over all datasets; never automatic adoption."""
     rule = DECISION_RULE
-    real = [d for d in datasets if d["kind"] == "real"]
+    real = independent_real_datasets(datasets)
     names = sorted({v for d in datasets for v in d["held_out_unstained"]["variants"]} - {rule["baseline"]})
     decision = {}
     for variant in names:
@@ -710,25 +740,53 @@ def mode_real(args, report) -> None:
         r_reference = pd.read_csv(candidates[0])
     result = evaluate_dataset(args.binary, source, args.output / "runs", options, args.label, "real", settings,
                               r_reference=r_reference)
+    result["dataset"] = args.dataset
+    result["input_sha256"] = source.hashes()
     report["datasets"] = [result]
     report["decision"] = decide(report["datasets"])
     report["production_change_recommended"] = any(d["eligible"] for d in report["decision"].values())
 
 
 # --------------------------------------------------------------------------- table
+def entry_identity(dataset: dict) -> str:
+    """An entry's kind, label and inputs: two reports must not repeat one."""
+    return json.dumps([dataset["kind"], dataset["label"], dataset.get("input_sha256")], sort_keys=True)
+
+
 def _fmt(value, digits=3):
     return "–" if value is None else f"{value:.{digits}f}"
 
 
-def mode_table(args, report) -> None:
+def load_reports(paths: list[Path]) -> list[dict]:
+    """The entries of completed reports under this rule; a report, or an entry,
+    passed twice would count twice and is refused."""
     datasets = []
-    for path in args.report:
+    reports, entries = {}, {}
+    for path in paths:
+        digest = sha256(path)
+        if digest in reports:
+            raise ValueError(f"{path}: the same report as {reports[digest]}")
+        reports[digest] = path
         loaded = json.loads(path.read_text())
         if loaded.get("decision_rule_sha256") != DECISION_RULE_SHA256:
             raise ValueError(f"{path}: produced under a different decision rule")
         if loaded.get("status") != "completed":
             raise ValueError(f"{path}: status {loaded.get('status')}")
+        for dataset in loaded["datasets"]:
+            if loaded.get("mode") == "real" and "input_sha256" not in dataset:
+                # Real reports written before entries recorded their inputs
+                # hold them once, in the provenance of their single entry.
+                dataset["input_sha256"] = loaded.get("provenance", {}).get("inputs")
+            identity = entry_identity(dataset)
+            if identity in entries:
+                raise ValueError(f"{path}: entry {dataset['label']!r} repeats one of {entries[identity]}")
+            entries[identity] = path
         datasets += loaded["datasets"]
+    return datasets
+
+
+def mode_table(args, report) -> None:
+    datasets = load_reports(args.report)
     report["datasets_included"] = [d["label"] for d in datasets]
     report["decision"] = decide(datasets)
     report["production_change_recommended"] = any(d["eligible"] for d in report["decision"].values())
@@ -764,6 +822,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, action="append", default=[])
     parser.add_argument("--label", default="aurora_pbmc_spectral")
+    parser.add_argument("--dataset", help="real: the independent dataset this sample belongs to (a catalog id); "
+                        "samples of one dataset count once towards independent_real_datasets_min")
     parser.add_argument("--fsc", default="FSC-A")
     parser.add_argument("--ssc", default="SSC-A")
     parser.add_argument("--quantile-gate", action="store_true")
@@ -778,6 +838,8 @@ def main():
         parser.error("--binary is required")
     if args.mode in ("oracle", "real") and args.source is None:
         parser.error("--source is required")
+    if args.mode == "real" and not args.dataset:
+        parser.error("--dataset is required")
     args.output.mkdir(parents=True, exist_ok=False)
     report = {"schema_version": SCHEMA_VERSION, "experiment": "af_reference_benchmark", "mode": args.mode,
               "status": "failed", "decision_rule": DECISION_RULE, "decision_rule_sha256": DECISION_RULE_SHA256}

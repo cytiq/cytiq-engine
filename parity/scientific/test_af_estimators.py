@@ -3,8 +3,10 @@ estimator, the research arms, the solvers, identifiability and the decision
 rule. The port is also checked against the Rust binary by `af_benchmark.py
 oracle` (CI), which these tests cannot replace."""
 from functools import reduce
+import json
 from pathlib import Path
 import re
+import tempfile
 import unittest
 
 import numpy as np
@@ -159,13 +161,24 @@ class SolverTests(unittest.TestCase):
 
 class DecisionTests(unittest.TestCase):
     @staticmethod
-    def dataset(label, kind, ratio):
+    def dataset(label, kind, ratio, dataset=None):
         arm = lambda: {"status": "ok", "stability": {"split_half_min_component_cosine": 0.9999},  # noqa: E731
                        "conditioning": {"condition_ratio_to_production": 1.0, "max_af_fluorophore_cosine": 0.5}}
         held = lambda r: {"status": "ok", "median_robust_sd_ratio": r, "max_p99_ratio": 1.0}  # noqa: E731
-        return {"label": label, "kind": kind, "oracle": {"status": "passed"},
-                "arms": {"peak_argmax": arm(), "mean_ratio": arm()},
-                "held_out_unstained": {"variants": {"peak_argmax": held(1.0), "mean_ratio": held(ratio)}}}
+        entry = {"label": label, "kind": kind, "oracle": {"status": "passed"},
+                 "arms": {"peak_argmax": arm(), "mean_ratio": arm()},
+                 "held_out_unstained": {"variants": {"peak_argmax": held(1.0), "mean_ratio": held(ratio)}}}
+        if dataset is not None:
+            entry["dataset"] = dataset
+            entry["input_sha256"] = {"sample.fcs": label}
+        return entry
+
+    @staticmethod
+    def write(directory, name, datasets):
+        path = Path(directory) / name
+        path.write_text(json.dumps({"status": "completed", "decision_rule_sha256": af_benchmark.DECISION_RULE_SHA256,
+                                    "datasets": datasets}))
+        return path
 
     def test_one_real_dataset_is_never_enough(self):
         decision = af_benchmark.decide([self.dataset("aurora", "real", 0.5)])
@@ -179,6 +192,59 @@ class DecisionTests(unittest.TestCase):
         decision = af_benchmark.decide(datasets)["mean_ratio"]
         self.assertFalse(decision["eligible"])
         self.assertEqual(decision["failed_criteria"], ["s2: held_out_median_robust_sd_ratio"])
+
+    def test_samples_of_one_dataset_count_as_one_independent_dataset(self):
+        datasets = [self.dataset("spleen", "real", 0.9, "difficult"), self.dataset("lung", "real", 0.9, "difficult")]
+        decision = af_benchmark.decide(datasets)["mean_ratio"]
+        self.assertFalse(decision["eligible"])
+        self.assertEqual(decision["failed_criteria"], ["1 independent real dataset(s) < 2"])
+
+    def test_one_failing_sample_fails_its_dataset(self):
+        datasets = [self.dataset("spleen", "real", 0.9, "difficult"), self.dataset("lung", "real", 0.97, "difficult"),
+                    self.dataset("e1", "real", 0.9, "aurora")]
+        decision = af_benchmark.decide(datasets)["mean_ratio"]
+        self.assertFalse(decision["eligible"])
+        self.assertEqual(decision["failed_criteria"], ["lung: held_out_median_robust_sd_ratio"])
+        datasets[1] = self.dataset("lung", "real", 0.9, "difficult")
+        self.assertTrue(af_benchmark.decide(datasets)["mean_ratio"]["eligible"])
+
+    def test_reports_are_refused_when_passed_twice_or_repeating_an_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.write(directory, "a.json", [self.dataset("spleen", "real", 0.9, "difficult")])
+            copy = self.write(directory, "b.json", [self.dataset("spleen", "real", 0.9, "difficult")])
+            larger = self.write(directory, "c.json", [self.dataset("lung", "real", 0.9, "difficult"),
+                                                      self.dataset("spleen", "real", 0.9, "difficult")])
+            with self.assertRaisesRegex(ValueError, "the same report as"):
+                af_benchmark.load_reports([first, first])
+            with self.assertRaisesRegex(ValueError, "the same report as"):
+                af_benchmark.load_reports([first, copy])
+            with self.assertRaisesRegex(ValueError, "entry 'spleen' repeats one of"):
+                af_benchmark.load_reports([first, larger])
+
+    def test_reports_of_one_dataset_count_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = [self.write(directory, f"{label}.json", [self.dataset(label, "real", 0.9, "difficult")])
+                       for label in ("spleen", "lung", "brain")]
+            decision = af_benchmark.decide(af_benchmark.load_reports(reports))["mean_ratio"]
+            self.assertEqual(decision["failed_criteria"], ["1 independent real dataset(s) < 2"])
+
+    def test_entries_sharing_an_input_file_are_one_dataset(self):
+        aurora = self.dataset("e1", "real", 0.9, "aurora")
+        renamed = self.dataset("e1-again", "real", 0.9, "autospectral_aurora_example")
+        renamed["input_sha256"] = {"other/path.fcs": "e1"}
+        self.assertEqual(af_benchmark.independent_real_datasets([aurora, renamed]), [["e1", "e1-again"]])
+        self.assertIn("1 independent real dataset(s) < 2", af_benchmark.decide([aurora, renamed])["mean_ratio"]["failed_criteria"])
+
+    def test_a_legacy_real_report_is_identified_by_its_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "legacy.json"
+            legacy.write_text(json.dumps({"status": "completed", "mode": "real",
+                                          "decision_rule_sha256": af_benchmark.DECISION_RULE_SHA256,
+                                          "provenance": {"inputs": {"sample/e1.fcs": "e1"}},
+                                          "datasets": [self.dataset("aurora_pbmc_spectral", "real", 0.9)]}))
+            current = self.write(directory, "current.json", [self.dataset("e1", "real", 0.9, "aurora")])
+            datasets = af_benchmark.load_reports([legacy, current])
+            self.assertEqual(len(af_benchmark.independent_real_datasets(datasets)), 1)
 
     def test_the_decision_rule_hash_is_pinned(self):
         # Changing DECISION_RULE after results exist is a new rule: update this

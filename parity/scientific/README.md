@@ -158,7 +158,7 @@ with alternative estimators. It never changes production.
 ```bash
 $PY parity/scientific/af_benchmark.py oracle --binary "$BIN" --source data/fixtures/parity/autospectral --output target/scientific/af-oracle
 $PY parity/scientific/af_benchmark.py synthetic --binary "$BIN" --output target/scientific/af-benchmark/synthetic --held-out-seeds 2
-$PY parity/scientific/af_benchmark.py real --binary "$BIN" --source target/scientific/real/aurora_pbmc_spectral --output target/scientific/af-benchmark/real --sample-step 10
+$PY parity/scientific/af_benchmark.py real --binary "$BIN" --source target/scientific/real/aurora_pbmc_spectral --dataset aurora_pbmc_spectral --output target/scientific/af-benchmark/real --sample-step 10
 $PY parity/scientific/af_benchmark.py table --report target/scientific/af-benchmark/synthetic/report.json --report target/scientific/af-benchmark/real/report.json --output target/scientific/af-benchmark/table
 ```
 
@@ -222,7 +222,14 @@ split-half cosine ≥ max(production, 0.999), condition ratio ≤ 1.25 and
 AF–fluorophore cosine increase ≤ 0.01, holds on every synthetic seed, is
 identifiable when multi-AF, and does so on **at least two independent real
 datasets**. With Aurora the only real spectral dataset, every arm is reported
-`eligible: false`. Even an eligible arm only opens a separate, reviewed proposal
+`eligible: false`.
+
+A `real` run takes one sample, so a dataset with several samples gives one
+report per sample. Each sample is evaluated on its own and every criterion must
+hold on each, but they count once: `--dataset` names the independent dataset
+(a catalog id), and entries that declare the same one or share any input file
+are grouped (`independent_real_datasets`). `table` refuses a report, or an
+entry, passed twice. Even an eligible arm only opens a separate, reviewed proposal
 that states its R parity impact; nothing is adopted automatically. Results and
 interpretation are in [`parity/REPORT.md`](../REPORT.md#af-reference-benchmark).
 
