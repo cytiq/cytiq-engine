@@ -844,6 +844,12 @@ impl CompactHeader<'_> {
             }
             9 | 10 => {
                 let tag = self.byte()?;
+                // A boolean element takes a byte, but parquet 60.1.0 skips it
+                // as none and reads it as the next field header; no Parquet
+                // footer or page header has a boolean collection.
+                if matches!(tag & 15, 1 | 2) {
+                    return Err(invalid("boolean Thrift collection"));
+                }
                 let count = if tag >> 4 == 15 {
                     self.varint()?
                 } else {
@@ -859,6 +865,9 @@ impl CompactHeader<'_> {
                 bounded(count, 65_536, "header map elements")?;
                 if count != 0 {
                     let tag = self.byte()?;
+                    if matches!(tag >> 4, 1 | 2) || matches!(tag & 15, 1 | 2) {
+                        return Err(invalid("boolean Thrift collection"));
+                    }
                     for _ in 0..count {
                         self.skip(tag >> 4, depth + 1, true)?;
                         self.skip(tag & 15, depth + 1, true)?;
@@ -1292,6 +1301,41 @@ mod tests {
             ScalarParquetReader::new(mixed_table(), ParquetReadLimits::default()).unwrap();
         reader.next().unwrap().unwrap();
         assert!(reader.project(&["label"]).is_err());
+    }
+
+    /// Compact Thrift stores a boolean element in a byte. parquet 60.1.0
+    /// skips it as none and reads it as a field header, so a few footer bytes
+    /// can declare two billion elements that it then skips one by one (found
+    /// by the `labels_parquet` fuzz target).
+    #[test]
+    fn refuses_boolean_collections_in_the_footer() {
+        let mut table = Vec::new();
+        let mut file = mixed_table();
+        std::io::Seek::rewind(&mut file).unwrap();
+        file.read_to_end(&mut table).unwrap();
+        let trailer = table.len() - 8;
+        assert_eq!(table[trailer - 1], 0, "the footer ends its struct");
+        // Unknown field 1000 in long form: list<bool> [true, true, true],
+        // map<i32, bool> {1: true} or map<bool, i32> {true: 1}.
+        for unknown in [
+            &[0x09, 0xd0, 0x0f, 0x31, 1, 1, 1][..],
+            &[0x0b, 0xd0, 0x0f, 1, 0x51, 2, 1],
+            &[0x0b, 0xd0, 0x0f, 1, 0x15, 1, 2],
+        ] {
+            let mut bytes = table.clone();
+            bytes.splice(trailer - 1..trailer - 1, unknown.iter().copied());
+            let end = trailer + unknown.len();
+            let length = u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap());
+            let length = length + u32::try_from(unknown.len()).unwrap();
+            bytes[end..end + 4].copy_from_slice(&length.to_le_bytes());
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), &bytes).unwrap();
+            let error =
+                ScalarParquetReader::new(file.reopen().unwrap(), ParquetReadLimits::default())
+                    .err()
+                    .expect("a boolean collection must be refused");
+            assert!(error.to_string().contains("boolean Thrift"), "{error}");
+        }
     }
 
     #[test]
