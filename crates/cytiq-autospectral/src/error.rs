@@ -42,6 +42,16 @@ pub enum AutoSpectralError {
     },
     #[error("duplicate `dye` value `{value}` in controls manifest")]
     DuplicateDye { value: String },
+    #[error(
+        "controls manifest row {row} (`{filename}`): {column} `{value}` is not applied by autospectral: {reason}"
+    )]
+    UnsupportedControlColumn {
+        row: usize,
+        filename: String,
+        column: &'static str,
+        value: String,
+        reason: String,
+    },
     #[error("duplicate detector channel `{value}` in detectors manifest")]
     DuplicateDetectorChannel { value: String },
     #[error("`{path}` was {state}; autospectral unmixes raw acquisition files")]

@@ -114,6 +114,15 @@ The optional detectors CSV uses the [AutoSpill detector format](../cytiq-autospi
   single stain; dyes must be unique.
 - `fluorophore` and `channel` are accepted as aliases for `dye` and
   `primary_channel`; an empty `primary_channel` means "infer".
+- An AutoSpectral control file (`filename,fluorophore,marker,channel,
+  control.type,universal.negative,...`) is read as the controls manifest.
+  The model fits every control as a cell control whose negatives are
+  scatter-matched events of the autofluorescence control, so
+  `control.type` must be empty or `cells`, `universal.negative` empty or the
+  autofluorescence control's `filename`, and no row may be a `Negative`
+  control; any other value is `UnsupportedControlColumn`. Gate columns
+  (`large.gate`, `is.viability`, `gate.name`, `gate.define`) and `marker` are
+  not read: every control is gated by step 3 above.
 - Channel matching ignores case and a trailing `-A` / `-H` / `-W`.
 - Controls and samples must be raw acquisition files: a file with
   `CYTIQ_COMPENSATION`, `CYTIQ_UNMIXING` or `CYTIQ_TRANSFORM` is

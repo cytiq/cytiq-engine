@@ -403,6 +403,93 @@ fn cli_unmixes_inputs_that_declare_raw_fluorescence() {
     assert_eq!(spectra(&declared), spectra(&plain));
 }
 
+fn run_with_controls(directory: &Path, controls: &str) -> std::process::Output {
+    fs::write(directory.join("control_file.csv"), controls).expect("controls should be written");
+    Command::new(env!("CARGO_BIN_EXE_cytiq"))
+        .args([
+            "autospectral",
+            "--controls",
+            utf8(&directory.join("control_file.csv")),
+            "--samples",
+            utf8(&directory.join("samples.csv")),
+            "--input-dir",
+            utf8(directory),
+            "--output",
+            utf8(&directory.join("out")),
+            "--threads",
+            "1",
+            "--quantile-gate",
+        ])
+        .output()
+        .expect("command should run")
+}
+
+const AUTOSPECTRAL_CONTROL_FILE: &str =
+    "filename,fluorophore,marker,channel,control.type,universal.negative,large.gate,is.viability\n";
+
+#[test]
+fn cli_reads_an_autospectral_control_file_of_cell_controls() {
+    let file = support::copy_autospectral_fixture_set("cytiq-engine-autospectral-control-file");
+    let plain = support::copy_autospectral_fixture_set("cytiq-engine-autospectral-plain-controls");
+    let output = run_with_controls(
+        &file,
+        &format!(
+            "{AUTOSPECTRAL_CONTROL_FILE}unstained.fcs,AF,,,cells,unstained.fcs,,\nfitc.fcs,FITC,CD3,,cells,unstained.fcs,TRUE,\npe.fcs,PE,CD4,,cells,unstained.fcs,,\n"
+        ),
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = run_with_controls(
+        &plain,
+        "filename,dye\nunstained.fcs,Autofluorescence\nfitc.fcs,FITC\npe.fcs,PE\n",
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let spectra = |directory: &Path| {
+        fs::read(directory.join("out/references/fluorophore_spectra.csv"))
+            .expect("spectra should be written")
+    };
+    assert_eq!(spectra(&file), spectra(&plain));
+}
+
+#[test]
+fn cli_refuses_bead_controls_and_foreign_negatives_of_an_autospectral_control_file() {
+    for (label, row, column) in [
+        (
+            "beads",
+            "fitc.fcs,FITC,CD3,,beads,,,",
+            "control.type `beads`",
+        ),
+        (
+            "negative",
+            "fitc.fcs,FITC,CD3,,cells,beads.fcs,,",
+            "universal.negative `beads.fcs`",
+        ),
+    ] {
+        let directory =
+            support::copy_autospectral_fixture_set(&format!("cytiq-engine-autospectral-{label}"));
+        let output = run_with_controls(
+            &directory,
+            &format!(
+                "{AUTOSPECTRAL_CONTROL_FILE}unstained.fcs,AF,,,cells,,,\n{row}\npe.fcs,PE,CD4,,cells,,,\n"
+            ),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "stderr: {stderr}");
+        assert!(
+            stderr.contains(column) && stderr.contains("not applied"),
+            "stderr: {stderr}"
+        );
+        assert!(!directory.join("out").exists());
+    }
+}
+
 fn utf8(path: &Path) -> &str {
     path.to_str().expect("path should be valid utf-8")
 }
